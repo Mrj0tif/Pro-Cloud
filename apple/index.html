@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Générateur de Smart App Banner (Apple)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; margin: 0; padding: 24px; background:#f6f7fb; color:#111 }
+    .container { max-width:900px; margin:0 auto; background:white; border-radius:12px; padding:20px; box-shadow:0 8px 30px rgba(30,30,50,0.06) }
+    h1 { margin:0 0 6px; font-size:20px }
+    p.lead { margin:0 0 18px; color:#555 }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center }
+    input[type=text], select { padding:10px 12px; border-radius:8px; border:1px solid #ddd; min-width:0; flex:1 }
+    button { padding:10px 14px; border-radius:8px; border:0; background:#007aff; color:white; cursor:pointer }
+    button.secondary { background:#666 }
+    .note { margin-top:12px; color:#666; font-size:14px }
+    .results { margin-top:18px }
+    .app-item { display:flex; gap:12px; align-items:center; padding:8px; border-radius:8px; border:1px dashed transparent }
+    .app-item:hover { background:#fbfbff; border-color:#eee; cursor:pointer }
+    .app-thumb { width:64px; height:64px; border-radius:12px; object-fit:cover; }
+    .app-meta { flex:1 }
+    .app-meta b { display:block; font-size:16px; margin-bottom:4px }
+    .app-meta small { color:#666 }
+    .simulator { margin-top:18px; border-top:1px dashed #eee; padding-top:18px }
+    /* preview of smart banner (simulé) */
+    .sim-banner {
+      width:100%;
+      max-width:660px;
+      margin:12px 0;
+      border-radius:10px;
+      border:1px solid rgba(0,0,0,0.06);
+      background:linear-gradient(180deg,#fff,#fbfdff);
+      box-shadow:0 8px 18px rgba(40,40,80,0.06);
+      display:flex;
+      align-items:center;
+      gap:12px;
+      padding:10px;
+    }
+    .sim-banner img { width:58px; height:58px; border-radius:12px; object-fit:cover }
+    .sim-banner .info { flex:1 }
+    .sim-banner .info .title { font-weight:600 }
+    .sim-banner .info .subtitle { color:#666; font-size:13px }
+    .sim-banner .cta { margin-left:12px }
+    .badge { display:inline-block; font-size:12px; padding:6px 8px; background:#007aff; color:white; border-radius:8px }
+    footer { margin-top:18px; font-size:13px; color:#666 }
+    @media (max-width:560px){
+      .row { flex-direction:column }
+      .sim-banner { flex-direction:row; gap:10px }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Générateur de Smart App Banner (Apple)</h1>
+    <p class="lead">Tape le nom d'une app, colle une URL App Store (ex: <code>https://apps.apple.com/fr/app/roblox/id431946152?platform=ipad</code>) ou colle directement l'id (<code>id431946152</code>). On génère une page contenant la meta smart-banner + un aperçu.</p>
+
+    <div class="row">
+      <input id="q" type="text" placeholder="Nom de l'application, URL App Store, ou id... ex: roblox" />
+      <select id="country">
+        <option value="fr">France 🇫🇷</option>
+        <option value="us">United States 🇺🇸</option>
+        <option value="gb">United Kingdom 🇬🇧</option>
+        <option value="de">Germany 🇩🇪</option>
+        <!-- tu peux ajouter d'autres pays -->
+      </select>
+      <button id="searchBtn">Rechercher</button>
+      <button id="pasteUrlBtn" class="secondary">Exemple URL</button>
+    </div>
+
+    <div class="note">Astuce : si tu veux forcer la bannière pour iPad, laisse 'platform=ipad' dans l'url App Store ; sinon la meta app-id fonctionne sur tous les appareils iOS.</div>
+
+    <div class="results" id="results"></div>
+
+    <div class="simulator" id="simulator" style="display:none">
+      <h3>Aperçu (simulation)</h3>
+      <div id="previewHere"></div>
+      <p class="note">Note : l'aperçu est simulé. Pour voir la bannière native, ouvre la page générée sur <b>Safari iPhone/iPad</b>.</p>
+    </div>
+
+    <footer>
+      Généré avec l'API iTunes Search. L'API : <code>https://itunes.apple.com/search?term=...</code>
+    </footer>
+  </div>
+
+<script>
+/**
+ * Fonction utilitaire pour extraire l'id (id123456789) d'une URL ou d'un texte.
+ */
+function extractAppId(text) {
+  if (!text) return null;
+  // cherche "id" suivi de chiffres
+  const idMatch = text.match(/id(\\d+)/i);
+  if (idMatch) return idMatch[0].toLowerCase(); // ex: "id431946152"
+  return null;
+}
+
+/**
+ * Transforme un terme en query URL pour iTunes Search API
+ */
+function itunesSearchUrl(term, country) {
+  // encode, remplace espaces par + pour lisibilité
+  const q = encodeURIComponent(term.trim());
+  return `https://itunes.apple.com/search?term=${q}&country=${country}&entity=software&limit=10`;
+}
+
+/**
+ * Ouvre une nouvelle page générée dynamiquement contenant :
+ *  - la meta smart banner (vraie)
+ *  - une preview visuelle et un bouton vers l'App Store
+ */
+function openBannerPage(app) {
+  // app doit contenir: appId (ex 'id431946152'), trackName, artworkUrl100, trackViewUrl
+  const appIdNumber = (app.appId || '').replace(/^id/i, '');
+  const metaContent = `app-id=${appIdNumber}`;
+
+  const html = `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Smart Banner — ${escapeHtml(app.trackName || 'App')}</title>
+  <!-- META APPLE SMART BANNER : c'est cette ligne qui permet à Safari iOS d'afficher la smart banner -->
+  <meta name="apple-itunes-app" content="${metaContent}">
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; padding:24px; background:#f3f4f7; color:#111 }
+    .card { max-width:900px; margin:0 auto; background:white; padding:18px; border-radius:12px; box-shadow:0 14px 40px rgba(20,20,50,0.06) }
+    h1 { margin:0 0 8px; font-size:18px }
+    p { color:#555 }
+    .link { margin-top:12px }
+    .sim-banner { margin-top:18px; display:flex; gap:12px; align-items:center; padding:10px; border-radius:10px; border:1px solid rgba(0,0,0,0.06); background:linear-gradient(180deg,#fff,#fbfdff) }
+    .sim-banner img { width:64px; height:64px; border-radius:12px; object-fit:cover }
+    .sim-banner .info { flex:1 }
+    .sim-banner .title { font-weight:600 }
+    .btn { display:inline-block; padding:10px 14px; background:#007aff; color:white; border-radius:9px; text-decoration:none; margin-left:10px }
+    .meta { margin-top:12px; font-size:13px; color:#666; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Page générée pour : ${escapeHtml(app.trackName)}</h1>
+    <p>Clique sur <b>Ouvrir l'App Store</b> pour aller sur la page officielle. La meta <code>apple-itunes-app</code> est incluse dans l'en-tête (app-id = ${escapeHtml(appIdNumber)}).</p>
+
+    <div class="sim-banner">
+      <img src="${escapeHtml(app.artworkUrl100)}" alt="icon" />
+      <div class="info">
+        <div class="title">${escapeHtml(app.trackName)}</div>
+        <div class="subtitle">Application — App Store</div>
+      </div>
+      <div class="cta">
+        <a class="btn" href="${escapeHtml(app.trackViewUrl)}" target="_blank" rel="noopener">Ouvrir l'App Store</a>
+      </div>
+    </div>
+
+    <div class="meta">
+      <div><b>App id :</b> ${escapeHtml(app.appId)}</div>
+      <div><b>URL App Store :</b> <a href="${escapeHtml(app.trackViewUrl)}" target="_blank">${escapeHtml(app.trackViewUrl)}</a></div>
+      <p style="margin-top:8px;color:#999">Remarque : la banner native (en-tête) n'apparaîtra que si tu ouvres cette page avec Safari sur un appareil iOS / iPadOS.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  // ouvre la page via blob pour éviter popup bloquée par navigateur
+  const blob = new Blob([html], {type: 'text/html'});
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank');
+}
+
+/**
+ * échappement simple pour éviter injection dans la page générée
+ */
+function escapeHtml(s) {
+  if (!s) return '';
+  return String(s)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+/**
+ * Effectue une recherche via l'iTunes Search API (JSON)
+ */
+async function searchItunes(term, country='fr') {
+  const url = itunesSearchUrl(term, country);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Erreur requête iTunes: ' + res.status);
+  const data = await res.json();
+  return data.results || [];
+}
+
+document.getElementById('pasteUrlBtn').addEventListener('click', () => {
+  document.getElementById('q').value = 'https://apps.apple.com/fr/app/roblox/id431946152?platform=ipad';
+});
+
+document.getElementById('searchBtn').addEventListener('click', async () => {
+  const q = document.getElementById('q').value.trim();
+  const country = document.getElementById('country').value || 'fr';
+  const resultsDiv = document.getElementById('results');
+  resultsDiv.innerHTML = '';
+  document.getElementById('simulator').style.display = 'none';
+  if (!q) { resultsDiv.innerHTML = '<div class="note">Entre un nom, une URL App Store ou un id.</div>'; return; }
+
+  // si l'utilisateur a fourni une URL contenant id123..., on extrait l'id et on peut appeler lookup direct
+  const extractedId = extractAppId(q);
+  if (extractedId) {
+    // on peut utiliser iTunes Lookup API (plus direct) : https://itunes.apple.com/lookup?id=431946152&country=fr
+    try {
+      const idNumber = extractedId.replace(/^id/i,'');
+      const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(idNumber)}&country=${country}`;
+      const resp = await fetch(lookupUrl);
+      const js = await resp.json();
+      if (js.resultCount && js.results && js.results.length>0) {
+        const item = js.results[0];
+        const app = {
+          appId: 'id' + item.trackId,
+          trackName: item.trackName,
+          artworkUrl100: item.artworkUrl100 || '',
+          trackViewUrl: item.trackViewUrl || q
+        };
+        // affichage résultat + bouton ouvrir page générée
+        showSearchResults([app]);
+        return;
+      } else {
+        // fallback : on continuera avec recherche par mot-clé
+      }
+    } catch(err) {
+      console.warn('Lookup failed, fallback to search', err);
+    }
+  }
+
+  // sinon, recherche par terme
+  try {
+    const items = await searchItunes(q, country);
+    if (!items || items.length === 0) {
+      resultsDiv.innerHTML = '<div class="note">Aucun résultat trouvé.</div>';
+      return;
+    }
+    // Construire tableau d'apps (prendre les 6 premiers)
+    const apps = items.map(it => ({
+      appId: 'id' + it.trackId,
+      trackName: it.trackName,
+      artworkUrl100: it.artworkUrl100 || '',
+      trackViewUrl: it.trackViewUrl || ''
+    })).slice(0,6);
+    showSearchResults(apps);
+  } catch(err) {
+    resultsDiv.innerHTML = '<div class="note">Erreur: ' + (err.message || err) + '</div>';
+  }
+});
+
+/**
+ * Affiche les résultats interactifs et configure le comportement au clic.
+ */
+function showSearchResults(apps) {
+  const resultsDiv = document.getElementById('results');
+  resultsDiv.innerHTML = '';
+  const preview = document.getElementById('previewHere');
+  preview.innerHTML = '';
+  document.getElementById('simulator').style.display = 'block';
+
+  apps.forEach(app => {
+    const item = document.createElement('div');
+    item.className = 'app-item';
+    item.innerHTML = `
+      <img class="app-thumb" src="${escapeHtml(app.artworkUrl100)}" alt="icon">
+      <div class="app-meta">
+        <b>${escapeHtml(app.trackName)}</b>
+        <small>app id: ${escapeHtml(app.appId)} — <a target="_blank" href="${escapeHtml(app.trackViewUrl)}">ouvrir l'App Store</a></small>
+      </div>
+      <div>
+        <button class="openBtn">Générer la page</button>
+      </div>
+    `;
+    // clic sur item -> générer la page
+    item.querySelector('.openBtn').addEventListener('click', () => {
+      openBannerPage(app);
+    });
+    // clic sur toute la ligne -> preview update
+    item.addEventListener('click', (ev) => {
+      // si clic sur le bouton, la fonction ci-dessus déjà gère
+      if (ev.target && ev.target.classList && ev.target.classList.contains('openBtn')) return;
+      renderPreview(app);
+    });
+    resultsDiv.appendChild(item);
+  });
+
+  // par défaut, afficher le premier en preview
+  if (apps.length>0) renderPreview(apps[0]);
+}
+
+/**
+ * Render a simulated banner into the preview container
+ */
+function renderPreview(app) {
+  const preview = document.getElementById('previewHere');
+  preview.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'sim-banner';
+  box.innerHTML = `
+    <img src="${escapeHtml(app.artworkUrl100)}" alt="" />
+    <div class="info">
+      <div class="title">${escapeHtml(app.trackName)}</div>
+      <div class="subtitle">Application — App Store</div>
+    </div>
+    <div class="cta"><span class="badge">Ouvrir</span></div>
+  `;
+  preview.appendChild(box);
+  // update results selection highlight (optionnel)
+}
+
+/* petit hack : appeller search si la saisie contient "enter" */
+document.getElementById('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { document.getElementById('searchBtn').click(); }
+});
+</script>
+</body>
+</html>
